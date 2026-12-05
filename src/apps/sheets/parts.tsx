@@ -252,13 +252,14 @@ export function ValidDialog({ rule, selection, onSave, onRemove, onClose }: { ru
         <label><span>Cells</span><input value={v.range} onChange={(e) => setV({ ...v, range: e.target.value.toUpperCase() })} /></label>
         <label>
           <span>Allow</span>
-          <select value={v.type} onChange={(e) => setV({ ...v, type: e.target.value as Validation["type"], op: e.target.value === "list" || e.target.value === "formula" ? undefined : v.op ?? "between" })}>
+          <select value={v.type} onChange={(e) => setV({ ...v, type: e.target.value as Validation["type"], op: e.target.value === "list" || e.target.value === "formula" || e.target.value === "unique" ? undefined : v.op ?? "between" })}>
             <option value="list">List of items (dropdown)</option>
             <option value="whole">Whole number</option>
             <option value="decimal">Decimal</option>
             <option value="date">Date</option>
             <option value="length">Text length</option>
             <option value="formula">Custom formula</option>
+            <option value="unique">Unique values only (no duplicates)</option>
           </select>
         </label>
         {v.type === "list" && <label><span>Items</span><input value={v.list ?? ""} onChange={(e) => setV({ ...v, list: e.target.value })} placeholder="Yes, No, Maybe — or a range like $D$1:$D$9" /></label>}

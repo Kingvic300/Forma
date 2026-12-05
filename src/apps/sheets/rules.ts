@@ -169,6 +169,17 @@ export function listItems(v: Validation, book: Book, si: number): string[] {
 export function checkValid(v: Validation, raw: string, book: Book, si: number, r: number, c: number): boolean {
   if (raw === "") return true;
   if (v.type === "list") return listItems(v, book, si).some((x) => x.toLowerCase() === raw.toLowerCase());
+  if (v.type === "unique") {
+    // No other cell in the rule's range may hold the same entry (case and spacing ignored).
+    const b = parseRange(v.range);
+    if (!b) return true;
+    const want = raw.trim().toLowerCase();
+    const last = Math.min(b.r2, book.used(si).rows - 1);
+    for (let y = b.r1; y <= last; y++) for (let x = b.c1; x <= b.c2; x++) {
+      if ((y !== r || x !== c) && book.raw(si, y, x).trim().toLowerCase() === want) return false;
+    }
+    return true;
+  }
   if (v.type === "formula") {
     const b = parseRange(v.range);
     const res = book.formula(si, moveFormula(v.min ?? "", b ? r - b.r1 : 0, b ? c - b.c1 : 0), r, c);

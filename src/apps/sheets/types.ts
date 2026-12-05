@@ -62,7 +62,7 @@ export interface CondRule {
 export interface Validation {
   id: string;
   range: string;
-  type: "list" | "whole" | "decimal" | "date" | "length" | "formula";
+  type: "list" | "whole" | "decimal" | "date" | "length" | "formula" | "unique";
   /** For list: comma-separated values or a range such as $A$1:$A$9. */
   list?: string;
   op?: "between" | "notBetween" | "eq" | "ne" | "gt" | "lt" | "ge" | "le";

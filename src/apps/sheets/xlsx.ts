@@ -367,6 +367,12 @@ export async function writeXlsx(data: SheetsData): Promise<Uint8Array> {
       const rule: Record<string, unknown> = { allowBlank: true, showErrorMessage: true, errorStyle: v.strict === false ? "warning" : "stop", error: v.message };
       if (v.type === "list") Object.assign(rule, { type: "list", formulae: [/^\$?[A-Z]+\$?\d+:/i.test(v.list ?? "") || (v.list ?? "").startsWith("=") ? (v.list ?? "").replace(/^=/, "") : `"${v.list ?? ""}"`] });
       else if (v.type === "formula") Object.assign(rule, { type: "custom", formulae: [(v.min ?? "").replace(/^=/, "")] });
+      else if (v.type === "unique") {
+        const u = parseRange(v.range);
+        if (!u) continue;
+        const abs = rangeText(u.r1, u.c1, u.r2, u.c2).replace(/([A-Z]+)(\d+)/g, "$$$1$$$2");
+        Object.assign(rule, { type: "custom", formulae: [`COUNTIF(${abs},${rangeText(u.r1, u.c1, u.r1, u.c1)})=1`] });
+      }
       else Object.assign(rule, { type: v.type === "length" ? "textLength" : v.type, operator: opMap[v.op ?? "between"], formulae: [v.min, v.max].filter((x) => x !== undefined && x !== "") });
       const b = parseRange(v.range);
       if (!b) continue;
