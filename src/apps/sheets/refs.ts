@@ -149,3 +149,26 @@ export function cycleAbsolute(formula: string, pos: number): { text: string; pos
   }
   return { text: formula, pos };
 }
+
+export type RefMode = "both" | "row" | "col" | "none";
+
+/** The cell reference the caret sits in or touches, with how it is anchored. */
+export function refAt(formula: string, pos: number): { start: number; end: number; mode: RefMode } | null {
+  const re = /(\$?)([A-Z]{1,3})(\$?)(\d+)/gi;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(formula))) {
+    const start = m.index, end = start + m[0].length;
+    if (pos < start || pos > end) continue;
+    return { start, end, mode: m[1] && m[3] ? "both" : m[3] ? "row" : m[1] ? "col" : "none" };
+  }
+  return null;
+}
+
+/** Anchor the reference at the caret: both ($A$1), row only (A$1), column only ($A1) or neither (A1). */
+export function setAbsolute(formula: string, pos: number, mode: RefMode): { text: string; pos: number } {
+  const at = refAt(formula, pos);
+  if (!at) return { text: formula, pos };
+  const m = /^\$?([A-Z]{1,3})\$?(\d+)$/i.exec(formula.slice(at.start, at.end))!;
+  const text = `${mode === "both" || mode === "col" ? "$" : ""}${m[1]}${mode === "both" || mode === "row" ? "$" : ""}${m[2]}`;
+  return { text: formula.slice(0, at.start) + text + formula.slice(at.end), pos: at.start + text.length };
+}

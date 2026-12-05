@@ -4,7 +4,7 @@
 import { askConfirm, askText, errorText, toast } from "../../lib/dialog";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
-  AlignCenter, AlignLeft, AlignRight, ArrowDownAZ, ArrowDownZA, ArrowDownToLine, ArrowUpToLine, BarChart3, Baseline, Bold, Brush, ChevronDown, ExternalLink,
+  AlignCenter, AlignLeft, AlignRight, ArrowDownAZ, ArrowDownZA, ArrowDownToLine, ArrowUpToLine, BarChart3, Baseline, Bold, Brush, ChevronDown, ChevronLeft, ChevronRight, ExternalLink,
   Filter, FoldVertical, Italic, Mail, Merge, PaintBucket, Plus, Redo2, Search, Sigma, Sparkles, Strikethrough, Underline, Undo2, WrapText, X,
 } from "lucide-react";
 import Papa from "papaparse";
@@ -19,7 +19,7 @@ import { SheetChartView, SparklineSvg } from "./chartview";
 import { ChartDialog, SparklineDialog } from "./chartui";
 import { Book, colName, display, FErr, parseRange, rangeText } from "./formula";
 import { adjustDecimals, CURRENCIES, NUMBER_FORMATS, nowSerial, todaySerial, formatValue } from "./format";
-import { cycleAbsolute, moveFormula } from "./refs";
+import { cycleAbsolute, moveFormula, refAt, setAbsolute, type RefMode } from "./refs";
 import { extendSeries, renameSheet, shiftAxis, sortRange } from "./ops";
 import { checkValid, listItems, makeCondEval, validationAt } from "./rules";
 import { cellText, formatOf } from "./view";
@@ -83,6 +83,12 @@ export default function Sheets({ id }: { id: string }) {
   const [showAi, setShowAi] = useState(false);
   const [suggest, setSuggest] = useState(0);
   const [fillTarget, setFillTarget] = useState<Box | null>(null);
+  // How the $ button anchors a reference: both, row only or column only.
+  const [refMode, setRefMode] = useState<Exclude<RefMode, "none">>("both");
+  // Sheets visited, for the back and forward buttons.
+  const [visits, setVisits] = useState<{ back: number[]; fwd: number[] }>({ back: [], fwd: [] });
+  const lastSheet = useRef(0);
+  const jumping = useRef(false);
   const history = useRef<{ undo: SheetsData[]; redo: SheetsData[]; tag?: string; at: number }>({ undo: [], redo: [], at: 0 });
   const dataRef = useRef<SheetsData | null>(null);
   const grid = useRef<HTMLDivElement>(null);
@@ -103,6 +109,26 @@ export default function Sheets({ id }: { id: string }) {
     setAf(null);
     setAfMenu(null);
   }, [si]);
+  useEffect(() => {
+    const prev = lastSheet.current;
+    lastSheet.current = si;
+    if (jumping.current) jumping.current = false;
+    else if (prev !== si) setVisits((v) => ({ back: [...v.back, prev].slice(-50), fwd: [] }));
+  }, [si]);
+  // Adding, removing or moving sheets renumbers them, so the trail no longer points anywhere useful.
+  const sheetCount = data?.sheets.length ?? 0;
+  useEffect(() => setVisits({ back: [], fwd: [] }), [sheetCount]);
+  const visitable = (i: number) => !!data && i >= 0 && i < data.sheets.length && !data.sheets[i].hidden && i !== si;
+  function goVisit(dir: "back" | "fwd") {
+    const from = dir === "back" ? visits.back.slice() : visits.fwd.slice();
+    let to = from.pop();
+    while (to !== undefined && !visitable(to)) to = from.pop();
+    if (to === undefined) return;
+    const other = dir === "back" ? visits.fwd : visits.back;
+    setVisits(dir === "back" ? { back: from, fwd: [...other, si] } : { back: [...other, si], fwd: from });
+    jumping.current = true;
+    setActive(to);
+  }
   const cond = useMemo(() => (sheet && book ? makeCondEval(sheet, book, si) : () => null), [sheet, book, si]);
   const range = clampBox(sel, anchor);
 
@@ -499,6 +525,18 @@ export default function Sheets({ id }: { id: string }) {
   const deleteRows = () => commit(shiftAxis(dataRef.current!, si, "row", range.r1, -(range.r2 - range.r1 + 1)));
   const insertCols = (before: boolean) => commit(shiftAxis(dataRef.current!, si, "col", before ? range.c1 : range.c2 + 1, range.c2 - range.c1 + 1));
   const deleteCols = () => commit(shiftAxis(dataRef.current!, si, "col", range.c1, -(range.c2 - range.c1 + 1)));
+  /** Insert a chosen number of rows or columns next to the selection. */
+  async function insertMany(axis: "row" | "col", before: boolean) {
+    const where = axis === "row" ? (before ? "above" : "below") : before ? "to the left" : "to the right";
+    const sel0 = range;
+    const span = axis === "row" ? sel0.r2 - sel0.r1 + 1 : sel0.c2 - sel0.c1 + 1;
+    const ans = await askText(`Insert ${axis === "row" ? "rows" : "columns"} ${where}`, { label: "How many?", value: String(span), confirmLabel: "Insert" });
+    if (ans === null || ans === undefined || !ans.trim()) return;
+    const n = Number(ans);
+    if (!Number.isInteger(n) || n < 1 || n > 10000) return toast("Type a whole number from 1 to 10000", "error");
+    const at = axis === "row" ? (before ? sel0.r1 : sel0.r2 + 1) : before ? sel0.c1 : sel0.c2 + 1;
+    commit(shiftAxis(dataRef.current!, si, axis, at, n));
+  }
   const hideRows = (hide: boolean) => updateSheet((s) => {
     const set = new Set(s.hiddenRows ?? []);
     for (let r = range.r1; r <= range.r2; r++) (hide ? set.add(r) : set.delete(r));
@@ -1012,6 +1050,21 @@ export default function Sheets({ id }: { id: string }) {
     addEventListener("mousemove", moveFn);
     addEventListener("mouseup", up);
   }
+  /** Fill the selection up to a typed cell, as if the fill handle were dragged there. */
+  async function fillTo() {
+    const src = range;
+    const ans = await askText("Fill to", { label: "Fill the selection down, up, left or right as far as this cell, e.g. " + rangeText(src.r2 + 99, src.c1, src.r2 + 99, src.c1), confirmLabel: "Fill" });
+    if (!ans?.trim()) return;
+    const b = parseRange(ans.trim());
+    if (!b) return toast("Type a cell such as A200", "error");
+    const p = { r: b.r2, c: b.c2 };
+    const dr = p.r > src.r2 ? p.r - src.r2 : p.r < src.r1 ? p.r - src.r1 : 0;
+    const dc = p.c > src.c2 ? p.c - src.c2 : p.c < src.c1 ? p.c - src.c1 : 0;
+    if (!dr && !dc) return toast("That cell is inside the selection", "error");
+    if (Math.abs(dr) >= Math.abs(dc)) fillFrom(src, { ...src, r1: Math.min(src.r1, p.r), r2: Math.max(src.r2, p.r) });
+    else fillFrom(src, { ...src, c1: Math.min(src.c1, p.c), c2: Math.max(src.c2, p.c) });
+    ensureVisible(p.r, p.c);
+  }
   function fillDoubleClick(e: React.MouseEvent) {
     e.stopPropagation();
     // Fill down as far as the column to the left (or right) has data.
@@ -1413,7 +1466,7 @@ export default function Sheets({ id }: { id: string }) {
         {isSel && !edit && listRule?.type === "list" && (
           <button className="cell-drop" title="Choose from the list" aria-label="Choose from the list" onMouseDown={(e) => { e.stopPropagation(); e.preventDefault(); setDropdown({ r, c, items: listItems(listRule, book!, si) }); }}><ChevronDown /></button>
         )}
-        {r === range.r2 && c === range.c2 && !edit && <span className="fill-handle" title="Drag to fill" onMouseDown={startFill} onDoubleClick={fillDoubleClick} />}
+        {r === range.r2 && c === range.c2 && !edit && <span className="fill-handle" title="Drag to fill, right-click to fill to a cell" onMouseDown={(e) => (e.button === 0 ? startFill(e) : e.stopPropagation())} onDoubleClick={fillDoubleClick} onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); fillTo(); }} />}
         {((af && r === af.header && c >= af.c1 && c <= af.c2) || (tbl && tbl.header !== false && tbl.filter !== false && r === tbl.r1 && !(isSel && edit))) && (
           <button className={"af-btn" + (af && af.header === r && af.hide[c]?.length ? " on" : "")} title="Filter and sort" aria-label="Filter and sort" onMouseDown={(e) => {
             e.stopPropagation();
@@ -1622,6 +1675,10 @@ export default function Sheets({ id }: { id: string }) {
           <button role="menuitem" onClick={() => insertRows(false)}>Row below</button>
           <button role="menuitem" onClick={() => insertCols(true)}>Column left</button>
           <button role="menuitem" onClick={() => insertCols(false)}>Column right</button>
+          <button role="menuitem" onClick={() => insertMany("row", true)}>Rows above…</button>
+          <button role="menuitem" onClick={() => insertMany("row", false)}>Rows below…</button>
+          <button role="menuitem" onClick={() => insertMany("col", true)}>Columns left…</button>
+          <button role="menuitem" onClick={() => insertMany("col", false)}>Columns right…</button>
           <button role="menuitem" onClick={() => setDialog("table")}>Table… <span className="key">Ctrl T</span></button>
           <button role="menuitem" onClick={() => setDialog({ pivot: defaultPivotSource() })}>PivotTable…</button>
           <button role="menuitem" onClick={addChart}>Chart</button>
@@ -1696,6 +1753,30 @@ export default function Sheets({ id }: { id: string }) {
               }}
             />
             <button className="fx" title="Insert function" onClick={() => setDialog("fx")}>fx</button>
+            {(() => {
+              const at = edit && edit.value.startsWith("=") ? refAt(edit.value, edit.caret ?? edit.value.length) : null;
+              const fixed = !!at && at.mode !== "none";
+              const MODES: [Exclude<RefMode, "none">, string, string][] = [["both", "$A$1", "Fix column and row"], ["row", "A$1", "Fix row only"], ["col", "$A1", "Fix column only"]];
+              const apply = (mode: RefMode) => {
+                if (!edit) return;
+                const box = edit.fromBar ? barInput.current : cellInput.current;
+                if (!box) return;
+                const r = setAbsolute(box.value, box.selectionStart ?? box.value.length, mode);
+                box.value = r.text;
+                setEdit((v) => v && { ...v, value: r.text, caret: r.pos });
+                requestAnimationFrame(() => box.setSelectionRange(r.pos, r.pos));
+              };
+              return (
+                <>
+                  <button className={"fx ref-fix" + (fixed ? " on" : "")} aria-pressed={fixed} disabled={!at} title={at ? (fixed ? "Make this reference relative" : "Fix this reference (F4)") : "Fix or free the cell reference at the cursor while editing a formula (F4)"} onMouseDown={(e) => e.preventDefault()} onClick={() => apply(fixed ? "none" : refMode)}>$</button>
+                  <Menu label={MODES.find((m) => m[0] === refMode)![1]} className="fx ref-mode" align="left">
+                    {MODES.map(([m, label, desc]) => (
+                      <button key={m} role="menuitem" aria-checked={refMode === m} onClick={() => { setRefMode(m); if (fixed) apply(m); }}>{label} <span className="key">{desc}</span></button>
+                    ))}
+                  </Menu>
+                </>
+              );
+            })()}
             <div className="bar-wrap">
               <input
                 ref={barInput}
@@ -1797,6 +1878,8 @@ export default function Sheets({ id }: { id: string }) {
             </div>
           </div>
           <div className="sheet-tabs">
+            <button className="nav" title="Back to the previous sheet" aria-label="Previous sheet visited" disabled={!visits.back.some(visitable)} onClick={() => goVisit("back")}><ChevronLeft /></button>
+            <button className="nav" title="Forward to the next sheet" aria-label="Next sheet visited" disabled={!visits.fwd.some(visitable)} onClick={() => goVisit("fwd")}><ChevronRight /></button>
             <Menu label={<Plus />} className="add" align="left">
               <button role="menuitem" onClick={() => addSheet()}>New sheet</button>
               {data.sheets.map((s, i) => (s.hidden ? <button key={i} role="menuitem" onClick={() => { updateSheet((x) => ({ ...x, hidden: undefined }), undefined, i); setActive(i); }}>Unhide “{s.name}”</button> : null))}
@@ -1875,8 +1958,8 @@ export default function Sheets({ id }: { id: string }) {
               <button disabled={!clip} onClick={() => pasteClip("formats")}>Paste formatting only</button>
               <button disabled={!clip} onClick={() => pasteClip("transpose")}>Paste transposed</button>
               <hr />
-              {menu.kind !== "col" && <><button onClick={() => insertRows(true)}>Insert row above</button><button onClick={() => insertRows(false)}>Insert row below</button><button onClick={deleteRows}>Delete row{range.r2 > range.r1 ? "s" : ""}</button></>}
-              {menu.kind !== "row" && <><button onClick={() => insertCols(true)}>Insert column left</button><button onClick={() => insertCols(false)}>Insert column right</button><button onClick={deleteCols}>Delete column{range.c2 > range.c1 ? "s" : ""}</button></>}
+              {menu.kind !== "col" && <><button onClick={() => insertRows(true)}>Insert row above</button><button onClick={() => insertRows(false)}>Insert row below</button><button onClick={() => insertMany("row", true)}>Insert rows above…</button><button onClick={() => insertMany("row", false)}>Insert rows below…</button><button onClick={deleteRows}>Delete row{range.r2 > range.r1 ? "s" : ""}</button></>}
+              {menu.kind !== "row" && <><button onClick={() => insertCols(true)}>Insert column left</button><button onClick={() => insertCols(false)}>Insert column right</button><button onClick={() => insertMany("col", true)}>Insert columns left…</button><button onClick={() => insertMany("col", false)}>Insert columns right…</button><button onClick={deleteCols}>Delete column{range.c2 > range.c1 ? "s" : ""}</button></>}
               {menu.kind === "row" && <><button onClick={() => hideRows(true)}>Hide rows <span className="key">Ctrl 9</span></button><button onClick={() => hideRows(false)}>Unhide rows</button><button onClick={async () => { const h = await askText("Row height (pixels)", { value: String(geo.rh(range.r1)), confirmLabel: "Set" }); if (h && Number(h) > 0) updateSheet((s) => { const rowH = { ...(s.rowH ?? {}) }; for (let r = range.r1; r <= range.r2; r++) rowH[r] = Number(h); return { ...s, rowH }; }); }}>Row height…</button></>}
               {menu.kind === "col" && <><button onClick={() => hideCols(true)}>Hide columns <span className="key">Ctrl 0</span></button><button onClick={() => hideCols(false)}>Unhide columns</button><button onClick={async () => { const w = await askText("Column width (pixels)", { value: String(geo.cw(range.c1)), confirmLabel: "Set" }); if (w && Number(w) > 0) updateSheet((s) => { const colW = { ...(s.colW ?? {}) }; for (let c = range.c1; c <= range.c2; c++) colW[c] = Number(w); return { ...s, colW }; }); }}>Column width…</button><button onClick={autofitCols}>Autofit width</button></>}
               <hr />

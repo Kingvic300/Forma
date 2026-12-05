@@ -451,6 +451,10 @@ table.wc kbd { font: 12px var(--mono); }
 .formula-bar { display: flex; align-items: center; gap: 8px; height: 38px; flex: none; padding: 0 10px; background: var(--panel); border-bottom: 1px solid var(--line-soft); }
 .formula-bar .addr { width: 84px; height: 26px; display: grid; place-items: center; background: var(--well); border: 1px solid var(--line); border-radius: var(--r-sm); font: 500 12px var(--mono); color: var(--text-2); }
 .formula-bar .fx { font: italic 600 12.5px var(--mono); color: var(--text-3); }
+.formula-bar .ref-fix { font-style: normal; min-width: 26px; }
+.formula-bar .ref-fix.on { color: var(--cyan); background: var(--cyan-soft); }
+.formula-bar .ref-mode { font-style: normal; font-weight: 500; padding: 0 6px; }
+.formula-bar .ref-fix:disabled { opacity: 0.45; }
 .formula-bar input { flex: 1; height: 26px; font: 12.5px var(--mono); background: transparent; border-color: transparent; }
 .formula-bar input:hover { border-color: var(--line); }
 .formula-bar input:focus { background: var(--well); }
@@ -607,6 +611,10 @@ table.wc kbd { font: 12px var(--mono); }
 .tab-x svg { width: 13px; height: 13px; }
 .tab:hover .tab-x, .tab.on .tab-x, .tab-x:focus-visible { opacity: 1; }
 .tab-x:hover:not(:disabled) { background: var(--active); border-color: transparent; color: var(--text); }
+.sheet-tabs .nav { width: 24px; height: 26px; padding: 0; display: grid; place-items: center; background: transparent; border-color: transparent; box-shadow: none; color: var(--text-3); }
+.sheet-tabs .nav svg { width: 15px; height: 15px; }
+.sheet-tabs .nav:hover:not(:disabled) { background: var(--hover); color: var(--text); }
+.sheet-tabs .nav:disabled { opacity: 0.35; }
 .sheet-tabs .add { width: 28px; padding: 0; background: transparent; border-color: transparent; box-shadow: none; color: var(--text-3); }
 .sheet-tabs .add:hover:not(:disabled) { background: var(--hover); border-color: transparent; color: var(--text); }
 .stats { margin-left: 14px; font-size: 12px; color: var(--text-3); font-variant-numeric: tabular-nums; }
